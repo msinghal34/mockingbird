@@ -2,13 +2,10 @@ import "server-only";
 
 import { z } from "zod";
 
-/**
- * twitterapi.io rather than the official X API: X moved every new developer to
- * pay-per-use in February 2026 ($0.005 per post read, no free tier), which is
- * ~$0.25 per handle at the corpus size we want. This is $0.15 per 1,000 tweets
- * for the same data. See the README for the trade-off.
- */
-const BASE_URL = "https://api.twitterapi.io/twitter/user/last_tweets";
+const TIMELINES = {
+  twitterapi: "https://api.twitterapi.io/twitter/user/last_tweets",
+  blipbird: "https://api.blipbird.com/twitter/user/last_tweets",
+} as const;
 
 /** The API returns ~10 per page; this caps how many pages we pay for. */
 const MAX_PAGES = 4;
@@ -66,6 +63,7 @@ export type FetchedAuthor = {
 };
 
 export type FetchResult = {
+  provider: keyof typeof TIMELINES;
   author: FetchedAuthor;
   tweets: RawTweet[];
 };
@@ -78,11 +76,11 @@ export function parseResponse(body: unknown): {
 } {
   const parsed = responseSchema.safeParse(body);
   if (!parsed.success) {
-    throw new XFetchError("twitterapi.io returned an unexpected response.");
+    throw new XFetchError("X provider returned an unexpected response.");
   }
   const { data } = parsed;
   if (data.status && data.status !== "success") {
-    throw new XFetchError(data.msg || "twitterapi.io reported a failure.");
+    throw new XFetchError(data.msg || "X provider reported a failure.");
   }
   return {
     tweets: data.data?.tweets ?? data.tweets ?? [],
@@ -110,10 +108,13 @@ export async function fetchRecentTweets(
   handle: string,
   limit: number,
 ): Promise<FetchResult> {
-  const apiKey = process.env.TWITTERAPI_IO_KEY;
-  if (!apiKey) {
-    throw new XFetchError("TWITTERAPI_IO_KEY is not set.");
+  const provider = process.env.X_TIMELINE_PROVIDER?.trim() || "twitterapi";
+  if (provider !== "twitterapi" && provider !== "blipbird") {
+    throw new XFetchError("Unknown X_TIMELINE_PROVIDER.");
   }
+  const variable = provider === "blipbird" ? "BLIPBIRD_API_KEY" : "TWITTERAPI_IO_KEY";
+  const apiKey = process.env[variable]?.trim();
+  if (!apiKey) throw new XFetchError(`${variable} is not set.`);
 
   const collected: RawTweet[] = [];
   let cursor = "";
@@ -127,7 +128,7 @@ export async function fetchRecentTweets(
     // pages costs a second on a cold handle and nothing on a cached one.
     if (page > 0) await sleep(PAGE_INTERVAL_MS);
 
-    const url = new URL(BASE_URL);
+    const url = new URL(TIMELINES[provider]);
     url.searchParams.set("userName", handle);
     url.searchParams.set("includeReplies", "false");
     if (cursor) url.searchParams.set("cursor", cursor);
@@ -156,6 +157,7 @@ export async function fetchRecentTweets(
   }
 
   return {
+    provider,
     author: authorFromTweets(handle, collected),
     tweets: collected.slice(0, limit),
   };
@@ -178,14 +180,14 @@ export type StatusVerdict =
 /** Exported so the retry policy is pinned by a test rather than by memory. */
 export function classifyStatus(status: number): StatusVerdict {
   if (status === 401 || status === 403) {
-    return { kind: "fatal", message: "The twitterapi.io key was rejected." };
+    return { kind: "fatal", message: "The X provider key was rejected." };
   }
   if (status === 402) {
-    return { kind: "fatal", message: "The twitterapi.io account is out of credit." };
+    return { kind: "fatal", message: "The X provider account is out of credit." };
   }
   if (status === 429 || status >= 500) return { kind: "retry" };
   if (status < 200 || status >= 300) {
-    return { kind: "fatal", message: `twitterapi.io returned HTTP ${status}.` };
+    return { kind: "fatal", message: `X provider returned HTTP ${status}.` };
   }
   return { kind: "ok" };
 }
@@ -202,6 +204,7 @@ async function requestJson(url: URL, apiKey: string): Promise<unknown> {
         headers: { "X-API-Key": apiKey },
         signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
         cache: "no-store",
+        redirect: "error",
       });
 
       const verdict = classifyStatus(response.status);
@@ -225,7 +228,7 @@ async function requestJson(url: URL, apiKey: string): Promise<unknown> {
   }
 
   throw new XFetchError(
-    `Couldn't reach twitterapi.io after ${backoffs.length + 1} attempts (${
+    `Couldn't reach the X provider after ${backoffs.length + 1} attempts (${
       lastError instanceof Error ? lastError.message : String(lastError)
     }).`,
   );

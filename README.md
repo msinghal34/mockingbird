@@ -37,12 +37,12 @@ X moved every new developer onto pay-per-use in February 2026.
 There is no free tier, no Basic plan to sign up for, and reads cost $0.005 each — about **$0.25 per handle** at the corpus size this needs.
 The unauthenticated `syndication.twitter.com` timeline endpoint still exists, but it answered HTTP 429 on the first probe from my machine, and Vercel's shared egress IPs would do worse.
 
-So the data comes from **twitterapi.io** at $0.15 per 1,000 tweets — the same posts, about 33× cheaper.
+[TwitterAPI.io has shut down](https://twitterapi.io/). Live reads can use an explicitly selected paid timeline provider.
 Three things make that dependency safe to build on:
 
 - **A 24-hour cache in Postgres.** A handle is fetched once a day at most, however many people ask for it. The badge on each result says `live`, `cached · 3h ago`, or `sample data`, so you always know which you got.
 - **Committed fixtures.** Two handles have their real posts captured into `src/lib/x/fixtures/`. If the API key runs dry or the service is down, those still generate, and the UI labels them honestly as sample data rather than passing them off as a live read.
-- **One file to swap.** `src/lib/x/fetch.ts` is the only module that knows twitterapi.io exists. Moving to the official X API is a rewrite of that file and nothing else.
+- **One file to swap.** `src/lib/x/fetch.ts` owns the timeline URLs and credentials. Moving to the official X API is a rewrite of that file and nothing else.
 
 There is no provider abstraction layer, no interface with one implementation.
 There's one provider today; when there are two, that's when an interface earns its place.
@@ -134,7 +134,10 @@ npm run dev
 
 `DATABASE_URL` is any Postgres.
 `GEMINI_API_KEY` is free from [AI Studio](https://aistudio.google.com/apikey).
-`TWITTERAPI_IO_KEY` is optional — without it, the two fixture handles still work and everything else reports that it can't fetch.
+To resume live reads, set `X_TIMELINE_PROVIDER=blipbird` and `BLIPBIRD_API_KEY`.
+Fetched pages are billed before replies, retweets and short posts are filtered.
+Omit both settings to keep the legacy `TWITTERAPI_IO_KEY` path. Without a working
+key the two fixture handles and previously cached corpora still work.
 
 ```bash
 npm test                              # unit tests

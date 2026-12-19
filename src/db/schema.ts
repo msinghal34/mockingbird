@@ -30,7 +30,7 @@ export const xAccounts = pgTable("x_accounts", {
   followers: integer("followers"),
   /** Drives the 24h refetch window in src/lib/x/source.ts. */
   lastFetchedAt: timestamp("last_fetched_at", { withTimezone: true }).notNull(),
-  /** "twitterapi" | "fixture" — where the tweets below actually came from. */
+  /** "twitterapi" | "blipbird" | "fixture" — where the tweets below actually came from. */
   source: text("source").notNull(),
 });
 
