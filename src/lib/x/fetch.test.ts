@@ -1,6 +1,6 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { authorFromTweets, classifyStatus, parseResponse, XFetchError } from "./fetch";
+import { authorFromTweets, classifyStatus, fetchRecentTweets, parseResponse, XFetchError } from "./fetch";
 import fixture from "./fixtures/fatimarizwan.json";
 
 describe("parseResponse", () => {
@@ -123,5 +123,45 @@ describe("classifyStatus", () => {
   it("passes success through", () => {
     expect(classifyStatus(200).kind).toBe("ok");
     expect(classifyStatus(204).kind).toBe("ok");
+  });
+});
+
+describe("timeline provider", () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.unstubAllGlobals();
+  });
+
+  it("uses the selected host and preserves the source for the account upsert", async () => {
+    vi.stubEnv("TWITTERAPI_IO_KEY", "legacy");
+    vi.stubEnv("BLIPBIRD_API_KEY", "new");
+    vi.stubEnv("X_TIMELINE_PROVIDER", undefined);
+    const fetch = vi.fn(async (_url: URL, _init: RequestInit) =>
+      Response.json({ data: { tweets: [{ id: "1", text: "hello" }] } }),
+    );
+    vi.stubGlobal("fetch", fetch);
+    expect((await fetchRecentTweets("demo", 1)).provider).toBe("twitterapi");
+    vi.stubEnv("X_TIMELINE_PROVIDER", "blipbird");
+    expect((await fetchRecentTweets("demo", 1)).provider).toBe("blipbird");
+    expect(fetch.mock.calls.map(([url, init]) => [
+      url.origin, url.searchParams.get("includeReplies"),
+      new Headers(init.headers).get("X-API-Key"), init.redirect,
+    ])).toEqual([
+      ["https://api.twitterapi.io", "false", "legacy", "error"],
+      ["https://api.blipbird.com", "false", "new", "error"],
+    ]);
+  });
+
+  it("never tries a different provider on missing credentials or exhausted credit", async () => {
+    vi.stubEnv("TWITTERAPI_IO_KEY", "legacy");
+    vi.stubEnv("X_TIMELINE_PROVIDER", "blipbird");
+    vi.stubEnv("BLIPBIRD_API_KEY", "");
+    const fetch = vi.fn(async () => new Response(null, { status: 402 }));
+    vi.stubGlobal("fetch", fetch);
+    await expect(fetchRecentTweets("demo", 1)).rejects.toThrow("BLIPBIRD_API_KEY");
+    expect(fetch).not.toHaveBeenCalled();
+    vi.stubEnv("BLIPBIRD_API_KEY", "new");
+    await expect(fetchRecentTweets("demo", 1)).rejects.toThrow("credit");
+    expect(fetch).toHaveBeenCalledTimes(1);
   });
 });

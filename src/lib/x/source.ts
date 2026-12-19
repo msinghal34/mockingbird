@@ -12,6 +12,7 @@ import {
   fetchRecentTweets,
   XFetchError,
   type FetchedAuthor,
+  type FetchResult,
   type RawTweet,
 } from "./fetch";
 
@@ -61,8 +62,8 @@ export async function getCorpusForHandle(
   }
 
   try {
-    const { author, tweets } = await fetchRecentTweets(handle, FETCH_LIMIT);
-    return await persist(author, tweets, "live");
+    const { author, tweets, provider } = await fetchRecentTweets(handle, FETCH_LIMIT);
+    return await persist(author, tweets, provider);
   } catch (error) {
     if (!(error instanceof XFetchError)) throw error;
 
@@ -119,7 +120,7 @@ async function loadStoredCorpus(accountId: string): Promise<CorpusTweet[]> {
 async function persist(
   author: FetchedAuthor,
   raw: RawTweet[],
-  source: CorpusSource,
+  source: FetchResult["provider"] | "fixture",
 ): Promise<CorpusResult> {
   const corpus = buildCorpus(raw);
   if (corpus.length === 0) {
@@ -138,7 +139,7 @@ async function persist(
       bio: author.bio,
       followers: author.followers,
       lastFetchedAt: now,
-      source: source === "fixture" ? "fixture" : "twitterapi",
+      source,
     })
     .onConflictDoUpdate({
       target: xAccounts.handle,
@@ -148,7 +149,7 @@ async function persist(
         bio: author.bio,
         followers: author.followers,
         lastFetchedAt: now,
-        source: source === "fixture" ? "fixture" : "twitterapi",
+        source,
       },
     })
     .returning();
@@ -173,7 +174,7 @@ async function persist(
       set: { text: sqlExcluded("text"), likeCount: sqlExcluded("like_count") },
     });
 
-  return { account, corpus, source };
+  return { account, corpus, source: source === "fixture" ? "fixture" : "live" };
 }
 
 /** Small helper so the upsert reads as SQL rather than as Drizzle ceremony. */
